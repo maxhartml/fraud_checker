@@ -24,3 +24,13 @@ venv/
 
 # Local databases
 *.db
+
+
+# .NET / ASP.NET
+bin/
+obj/
+*.user
+*.swp
+*.suo
+*.userprefs
+.vs/
