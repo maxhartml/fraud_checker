@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+env/
+venv/
+*.log
+
+# VSCode
+.vscode/
+
+# macOS
+.DS_Store
+
+# Model files
+*.joblib
+*.pkl
+
+# Pytest cache
+.pytest_cache/
+
+# Byte-compiled
+*.egg-info/
+
+# Local databases
+*.db
