@@ -1,24 +1,43 @@
 using Microsoft.AspNetCore.Mvc;
 using FraudChecker.Dtos;
+using FraudChecker.Services;
 
 namespace FraudChecker.Controllers
 {
-    // [ApiController] turns on automatic model binding & validation
-    // [Route] defines the base route for all actions in this controller
     [ApiController]
     [Route("api/[controller]")]
     public class ClaimsController : ControllerBase
     {
+        private readonly IModelClient _modelClient;
+
+        public ClaimsController(IModelClient modelClient)
+        {
+            _modelClient = modelClient;
+        }
+
         // POST /api/claims/check
         [HttpPost("check")]
-        public ActionResult<PredictionResponseDto> Check([FromBody] ClaimRequestDto request)
+        public async Task<ActionResult<PredictionResponseDto>> Check([FromBody] ClaimRequestDto request, CancellationToken ct)
         {
-            // If we reach here, [ApiController] has already validated the request DTO.
-            // Any validation errors would have yielded a 400 with details automatically.
+            // If we reach here, request DTO is valid (thanks to [ApiController] + DataAnnotations)
 
-            // For today's lesson, stub the "model" result so we can test the API flow.
-            // We'll replace this with the Python call in the next lesson.
-            var probability = StubProbability(request);
+            // Call Python model via our resilient client
+            double probability;
+            try
+            {
+                probability = await _modelClient.GetFraudProbabilityAsync(request, ct);
+            }
+            catch (TaskCanceledException)
+            {
+                // Timed out or cancelled
+                return StatusCode(504, new { message = "Model service timed out." });
+            }
+            catch (HttpRequestException ex)
+            {
+                // Network/HTTP errors (after retries)
+                return StatusCode(502, new { message = "Model service unavailable.", detail = ex.Message });
+            }
+
             var riskBand = ComputeRiskBand(probability);
 
             var response = new PredictionResponseDto
@@ -26,29 +45,13 @@ namespace FraudChecker.Controllers
                 Probability = probability,
                 RiskBand = riskBand,
                 CreatedAtUtc = DateTime.UtcNow,
-                RequestId = HttpContext.TraceIdentifier // unique per-request id
+                RequestId = HttpContext.TraceIdentifier
             };
 
-            // ActionResult<T> lets us return typed content with proper status codes.
             return Ok(response);
         }
 
-        // --- Helpers for this lesson only ---
-
-        private static double StubProbability(ClaimRequestDto r)
-        {
-            // A harmless deterministic stub:
-            // scale amount (cap at 10k), previous claims have some weight, older age tends to be lower risk
-            var amtScore = Math.Min((double)r.Amount / 10000.0, 1.0);
-            var prevScore = Math.Min(r.PreviousClaims / 5.0, 1.0);
-            var ageFactor = 1.0 - (Math.Clamp(r.Age, 18, 120) - 18) / 102.0; // 18 -> 1.0, 120 -> ~0.0
-
-            var raw = 0.6 * amtScore + 0.3 * prevScore + 0.1 * ageFactor;
-
-            // squish into (0..1) a bit more gently
-            return Math.Round(Math.Clamp(raw, 0.0, 1.0), 4);
-        }
-
+        // Same bands as before
         private static string ComputeRiskBand(double p)
         {
             if (p >= 0.80) return "High";
